@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ascend:  Where Women Rise, Together..</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide Icons for aesthetic icons -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+    <!-- Load Lora for a warmer, feminine font for body text -->
+    <link href="https://fonts.googleapis.com/css2?family=Lora:wght@400;700&display=swap" rel="stylesheet">
+    
+    <!-- Load Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, query, onSnapshot, addDoc, serverTimestamp, setLogLevel, orderBy, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Expose Firebase functions/objects to the global scope for use in the main script block
+        window.firebase = {
+            initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged,
+            getFirestore, collection, query, onSnapshot, addDoc, serverTimestamp, setLogLevel, orderBy, limit
+        };
+
+        // Initialize and setup for immediate execution (needed for auth token)
+        window.initializeFirebaseAndAuth = async () => {
+            // Global variables provided by the canvas environment
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+            const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+            const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+            
+            if (!firebaseConfig) {
+                console.error("Firebase config is missing.");
+                document.getElementById('comments-status').textContent = "Error: Firebase configuration not found. Comments are disabled.";
+                return;
+            }
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                const db = getFirestore(app);
+                const auth = getAuth(app);
+                
+                // Set Firebase debug log level (required)
+                setLogLevel('Debug');
+                
+                // Expose to global window scope for main script logic
+                window.db = db;
+                window.auth = auth;
+                window.appId = appId;
+                
+                // Authenticate user
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                // Wait for auth state change to get the UID and start comment listener
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        window.userId = user.uid;
+                        document.getElementById('user-info').textContent = `Signed in as: ${window.userId.substring(0, 15)}... (Public ID)`;
+                        window.setupRealtimeCommentsListener(); // Start listening for comments
+                        document.getElementById('comments-status').textContent = ""; // Clear status
+                        document.getElementById('comment-form').classList.remove('hidden'); // Show the form
+                    } else {
+                        window.userId = crypto.randomUUID(); // Fallback to a random ID
+                        document.getElementById('user-info').textContent = `Signed in anonymously. Your ID: ${window.userId.substring(0, 15)}...`;
+                        window.setupRealtimeCommentsListener();
+                        document.getElementById('comment-form').classList.remove('hidden');
+                    }
+                });
+                
+            } catch (error) {
+                console.error("Firebase initialization or sign-in failed:", error);
+                document.getElementById('comments-status').textContent = `Error connecting to comments: ${error.message}`;
+            }
+        };
+
+    </script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'ascend-primary': '#FF8BCF', // Bright Pink (Main Accent)
+                        'ascend-secondary': '#86C5BE', // Muted Teal (Contrast Accent)
+                        'ascend-bg': '#111111', // Deep Black (Main Background)
+                        'ascend-text': '#E0E0E0', // Soft White (Main Text)
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'], // Default for UI elements
+                        serif: ['Lora', 'serif'], // Used for content/body text
+                    },
+                }
+            }
+        }
+
+        // Flag to ensure the Firebase listener runs only once
+        window.isListenerSetup = false;
+    </script>
+    <style>
+        /* Custom styles for aesthetic elements */
+        .card-shadow {
+            /* Adjust shadow for dark mode, using pink with increased visibility */
+            box-shadow: 0 15px 30px rgba(255, 139, 207, 0.2); 
+            transition: transform 0.3s ease;
+        }
+        .card-shadow:hover {
+            transform: translateY(-5px);
+        }
+        .hero-bg {
+            /* Black to deep purple-black gradient */
+            background: linear-gradient(135deg, #111111 0%, #1A0C13 100%); 
+        }
+        /* Modal backdrop for darkening the background */
+        .modal-backdrop {
+            background-color: rgba(0, 0, 0, 0.8);
+        }
+        /* Style for the team image to make it look clickable */
+        .team-image {
+            cursor: pointer;
+            transition: transform 0.2s;
+            border: 4px solid #1A1A1A; /* Dark border */
+        }
+        .team-image:hover {
+            transform: scale(1.05);
+            border-color: #FF8BCF; /* Primary pink border on hover */
+        }
+
+        /* --- SCROLL ANIMATION STYLES --- */
+        .fade-in-section {
+            opacity: 0;
+            transform: translateY(30px);
+            /* Smooth transition duration for the fade and slide effect */
+            transition: opacity 0.8s ease-out, transform 0.8s ease-out;
+            transition-delay: 0.1s; /* Slight delay to make transitions feel staggered */
+            will-change: opacity, transform; /* Optimization for smooth rendering */
+        }
+        .fade-in-section.is-visible {
+            opacity: 1;
+            transform: translateY(0);
+        } :root {
+        --aesthetic-pink: #FF69B4; /* Hot Pink - a bit softer than deep pink */
+        --aesthetic-black: #2c2c2c; /* Soft Black - not a harsh #000 */
+        --light-grey-bg: #f8f8f8; /* For a subtle body background if needed */
+        --text-color-light: #ffffff; /* White for text */
+    }
+
+    /* Basic container for centering the button.
+       Adding a margin makes sure it's not glued to other elements. */
+    .button-container {
+        text-align: center;
+        margin: 30px 0; /* Adds some space above and below the button */
+    }
+
+    /* The Button Styling: Class Name .button */
+    .button {
+        /* Size Adjustments: Making it smaller */
+        padding: 10px 20px; /* Reduced padding for a smaller button */
+        font-size: 1em; /* Slightly smaller font size */
+        
+        /* Aesthetic Look */
+        background-color: var(--aesthetic-black); /* Soft black background */
+        color: var(--aesthetic-pink); /* Aesthetic pink text */
+        border: 2px solid var(--aesthetic-pink); /* Thinner border for subtlety */
+        border-radius: 20px; /* More rounded, "pill-like" shape for softness */
+        font-weight: 600; /* Medium bold for readability */
+        text-transform: uppercase;
+        letter-spacing: 1px; /* A little letter spacing for a refined look */
+        cursor: pointer;
+        
+        /* Smooth Transitions for all interactive effects */
+        transition: all 0.3s ease-in-out;
+        outline: none; /* Remove default focus outline */
+        
+        /* Optional: Subtle initial shadow for depth */
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+    }
+
+    /* Hover Effect: More interactive and engaging */
+    .button:hover {
+        background-color: var(--aesthetic-pink); /* Pink background on hover */
+        color: var(--text-color-light); /* White text on hover for contrast */
+        border-color: var(--aesthetic-pink); /* Keep pink border */
+        
+        /* Enhanced lift and shadow for a 'popping' effect */
+        box-shadow: 0 8px 20px rgba(255, 105, 180, 0.4); /* Larger, softer pink shadow */
+        transform: translateY(-5px) scale(1.02); /* Slight lift and subtle scale increase */
+    }
+
+    /* Active (Click) State: Provides good tactile feedback */
+    .button:active {
+        transform: translateY(-1px) scale(1); /* Gently pushes down, slightly larger than initial */
+        box-shadow: 0 3px 8px rgba(255, 105, 180, 0.3); /* Softer shadow when clicked */
+        background-color: var(--aesthetic-pink); /* Stays pink on click */
+        color: var(--text-color-light); /* Stays white on click */
+    }
+    :root {
+        --empowerment-pink: #E91E63; /* Deeper, strong Pink for headers/accents */
+        --empowerment-black: #1a1a1a; /* True Black for panel background */
+        --text-color-light: #ffffff; /* White for readable text */
+        --status-in-progress: #FFC107; /* Amber for focused action/ongoing efforts */
+        --status-resolved: #4CAF50; /* Strong Green for success/completed goals */
+    }
+
+    /* 1. The Floating Trigger Tab (Visibility Increased) */
+    #status-trigger {
+        position: fixed; 
+        top: 50%;
+        right: 0;
+        /* Rotate and nudge slightly out */
+        transform: translateY(-50%) rotate(-90deg) translate(20px, 0); 
+        transform-origin: 100% 50%;
+        
+        /* === VISIBILITY ENHANCEMENTS START HERE === */
+        padding: 12px 20px; /* Increased Padding */
+        font-size: 1.1em; /* Larger Font Size */
+        font-weight: 900; /* Extra Bold Font */
+        box-shadow: 0 6px 15px rgba(0, 0, 0, 0.4); /* Stronger Shadow */
+        /* === VISIBILITY ENHANCEMENTS END HERE === */
+        
+        /* Remaining Button Styles */
+        background-color: var(--empowerment-pink);
+        color: var(--text-color-light);
+        border: none;
+        cursor: pointer;
+        z-index: 1001; 
+        border-radius: 5px 5px 0 0;
+        transition: background-color 0.3s ease;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+    }
+    
+    #status-trigger:hover {
+        background-color: #d81b60; /* Slightly darker on hover */
+    }
+
+    /* 2. The Slide-Out Panel (The Drawer) */
+    #status-panel {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: 300px; 
+        height: 100%;
+        background-color: var(--empowerment-black); 
+        box-shadow: -5px 0 15px rgba(0, 0, 0, 0.5);
+        z-index: 1000;
+        padding: 20px;
+        padding-top: 50px; 
+        transform: translateX(100%); 
+        transition: transform 0.4s ease-in-out;
+        box-sizing: border-box;
+        overflow-y: auto; 
+    }
+
+    /* CSS Class to show the panel */
+    #status-panel.open {
+        transform: translateX(0); 
+    }
+
+    /* 3. Panel Content Styling */
+    #status-panel h3 {
+        color: var(--empowerment-pink);
+        margin-top: 0;
+        border-bottom: 2px solid var(--empowerment-pink);
+        padding-bottom: 10px;
+        margin-bottom: 20px;
+        text-align: center;
+        text-transform: uppercase;
+    }
+    
+    /* Individual Progress Item Styling */
+    .issue-item {
+        background-color: #383838; 
+        padding: 10px;
+        border-radius: 5px;
+        margin-bottom: 15px;
+        color: #e0e0e0;
+        border-left: 5px solid var(--status-in-progress); 
+    }
+    
+    .issue-item.resolved {
+        border-left-color: var(--status-resolved); 
+    }
+
+    .issue-item strong {
+        display: block;
+        margin-bottom: 5px;
+        color: var(--status-in-progress); 
+        font-size: 1.1em;
+        text-transform: capitalize;
+    }
+
+    .issue-item.resolved strong {
+        color: var(--status-resolved); 
+    }
+
+    .issue-item p {
+        font-size: 0.9em;
+        line-height: 1.4;
+        margin: 0;
+    }
+    
+    /* Close Button inside the panel */
+    #close-panel {
+        position: absolute;
+        top: 10px;
+        right: 15px;
+        background: none;
+        border: none;
+        color: var(--text-color-light);
+        font-size: 24px;
+        cursor: pointer;
+        padding: 5px;
+    }
+    #close-panel:hover {
+        color: var(--empowerment-pink);
+    }
+
+    </style>
+</head>
+<body class="font-serif bg-ascend-bg text-ascend-text">
+
+    <!-- Navbar -->
+    <header class="sticky top-0 z-50 bg-ascend-bg/90 backdrop-blur-sm shadow-md border-b border-ascend-primary/20">
+        <div class="container mx-auto px-4 sm:px-6 lg:px-8 py-3 flex justify-between items-center">
+            <!-- Updated Logo with SVG: Stylized Mountain Peak -->
+            <a href="#" class="flex items-center text-2xl font-bold font-sans text-ascend-primary">
+                <!-- Ascend Logo SVG: Abstract Mountain/Peak symbolizing upward growth and aspiration -->
+                <svg width="32" height="32" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg" class="inline-block align-middle mr-1">
+                    <!-- Outer Mountain/Peak (Primary Color) -->
+                    <path d="M 5 95 L 50 5 L 95 95" stroke="#FF8BCF" stroke-width="8" stroke-linejoin="round" fill="none"/>
+                    <!-- Inner Ascending Line/Path (Secondary Color) -->
+                    <path d="M 35 95 L 50 40 L 65 95" stroke="#86C5BE" stroke-width="4" stroke-linejoin="round" fill="none"/>
+                </svg>
+                Ascend.
+            </a>
+            <nav class="hidden md:flex space-x-8 text-sm font-sans font-semibold">
+                <a href="#mission" class="hover:text-ascend-primary transition duration-200">Our Mission</a>
+                <a href="#team" class="hover:text-ascend-primary transition duration-200">Team</a>
+                <a href="#stories" class="hover:text-ascend-primary transition duration-200">Stories</a>
+                <a href="#comments" class="hover:text-ascend-primary transition duration-200">Community</a>
+                <a href="#articles" class="hover:text-ascend-primary transition duration-200">Articles</a>
+                <a href="#resources" class="hover:text-ascend-primary transition duration-200">Resources</a>
+                <a href="#contact" class="hover:text-ascend-primary transition duration-200">Contact</a>
+            </nav>
+            <button class="md:hidden p-2 rounded-full hover:bg-[#333] transition duration-200 text-ascend-text" aria-label="Toggle Menu">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>
+            </button>
+        </div>
+    </header>
+
+    <main>
+        <!-- Hero Section -->
+        <section class="hero-bg pt-20 pb-24 sm:pt-32 sm:pb-40 text-center rounded-b-3xl border-b-2 border-ascend-primary/50">
+            <div class="container mx-auto px-6 max-w-4xl">
+                <h1 class="text-5xl sm:text-7xl font-sans font-extrabold text-ascend-text leading-tight mb-4">
+                    Ascend. <span class="text-ascend-primary"> Women Rise, Together.</span>
+                </h1>
+                <p class="text-xl sm:text-2xl text-ascend-text/70 mb-8 max-w-3xl mx-auto">
+    Stop waiting for permission to rise. Ascend is the unequivocal end to settling, a declaration that your power is limitless. We're not here to offer you a seat at the table; we're here to give you the command to claim the entire mountain. This is your moment to break every ceiling and own your brilliance. Join Ascend. Your altitude awaits.
+                </p>
+                <!-- Call-to-Action -->
+                <a href="#mission" class="inline-flex items-center justify-center px-10 py-4 border border-transparent text-lg font-semibold rounded-full shadow-lg text-black bg-ascend-primary hover:bg-ascend-secondary transition duration-300 transform hover:scale-105 card-shadow font-sans">
+                    Start Your Ascent
+                    <i data-lucide="arrow-right" class="w-5 h-5 ml-2"></i>
+                </a>
+            </div>
+        </section>
+
+        <!-- Mission & Purpose -->
+        <section id="mission" class="py-20 sm:py-32 bg-[#1A1A1A] fade-in-section">
+            <div class="container mx-auto px-6 max-w-6xl">
+                <div class="grid md:grid-cols-2 gap-12 items-center">
+                    <div class="md:order-2">
+                        <!-- TO ADD YOUR OWN IMAGE (The Power of Collaboration): Replace the 'src' URL below with your actual image link. -->
+                        <img src="https://i.ibb.co/SYj8GB2/collaborating-team-pink-black-2.png" alt="Diverse women collaborating happily in a professional setting" class="rounded-2xl shadow-xl w-full h-auto object-cover border-4 border-ascend-bg">
+                    </div>
+                    <div class="md:order-1">
+                        <h2 class="text-4xl font-sans font-bold text-ascend-primary mb-6">Our Purpose: Nurturing Your Potential</h2>
+                        <p class="text-lg text-ascend-text/90 mb-4">
+                            Ascend was founded on the belief that when women are empowered, entire communities thrive. We are committed to creating a supportive digital ecosystem where every woman feels seen, heard, and equipped to reach her fullest potential. Our platform is a beacon for personal development, professional advancement, and collective support.
+                        </p>
+                        <h3 class="text-2xl font-sans font-semibold text-ascend-secondary mt-8 mb-4">Our Vision</h3>
+                        <p class="text-lg text-ascend-text/90">
+                          The Ascend Vision: This campaign is a fierce declaration that resilience is the foundation of our revolution. By amplifying authentic stories of women who have shattered silence and conquered personal mountains, we forge a global sisterhood. Their journeys are unyielding blueprints that compel every member to claim her own extraordinary power and truly Ascend. Join us, and let your courage be contagious. 
+
+                        </p>
+                        <a href="#team" class="mt-6 inline-block text-ascend-primary font-semibold hover:text-ascend-secondary transition duration-200">
+                            Meet Our Team &rarr;
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Team Section - NEW -->
+        <section id="team" class="py-20 sm:py-32 bg-ascend-bg fade-in-section">
+            <div class="container mx-auto px-6 max-w-6xl">
+                <h2 class="text-center text-4xl font-sans font-bold text-ascend-text mb-12">Meet the  Ascend Strategists</h2>
+                <p class="text-center text-lg text-ascend-text/70 mb-12 max-w-3xl mx-auto">
+                   "Welcome to our platform! We are a diverse group of youth passionate about building a better world for women and girls. Click on any member to learn more about their mission.
+                </p>
+                
+                <div id="team-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-6 justify-center">
+                    <!-- Team members will be injected here by JS -->
+                </div>
+            </div>
+        </section>
+
+        <!-- Inspiring Stories Section -->
+        <section id="stories" class="py-20 sm:py-32 bg-[#1A1A1A] fade-in-section">
+            <div class="container mx-auto px-6 max-w-6xl">
+                <h2 class="text-center text-4xl font-sans font-bold text-ascend-text mb-12">Voices of Resilience: Your Inspiration Starts Here</h2>
+                
+                <div class="space-y-16">
+                    <!-- Story 1: Maya's Entrepreneurial Leap -->
+                    <article class="grid md:grid-cols-2 gap-8 items-center bg-ascend-bg/90 p-6 sm:p-10 rounded-3xl card-shadow border border-ascend-primary/20">
+                        <div class="md:order-2">
+                            <!-- TO ADD YOUR OWN IMAGE (Story 1): Replace the 'src' URL below with your actual image link. -->
+                            <img src="https://i.ibb.co/shMsqSd/octavia.webp alt=" class="rounded-xl shadow-lg w-full h-auto object-cover">
+                        </div>
+                        <div class="md:order-1">
+                            <h3 class="text-3xl font-sans font-bold text-ascend-primary mb-4">Octavia Butler: Writer</h3>
+                            <p class="text-lg text-ascend-text/90 mb-6">
+                               Octavia Butler is a renowned African American author widely regarded as a pioneer of Afrofuturism—a subgenre of science fiction that explores themes of Black injustice, global warming, women’s rights, and political inequality. Her works have gained prominence in academia, are taught at more than 200 colleges and universities, and many have been adapted for television, opera, and other media.
+                            </p>
+                            <p class="text-sm italic text-ascend-secondary mb-6">
+                                "Every challenge was just a redirection. And every cup of coffee poured is a reminder of what passion and perseverance can build."
+                            </p>
+                            <!-- UPDATED: Added target="_blank" and a placeholder external link -->
+                            <a href="https://www.octaviabutler.com/theauthor" target="_blank" class="text-ascend-secondary font-semibold hover:underline flex items-center">
+                                Read Octavia's Full Story <i data-lucide="chevron-right" class="w-4 h-4 ml-1"></i>
+                            </a>
+                            <!-- Social Share Links for Story 1 -->
+                            <div class="mt-4 flex space-x-3 text-ascend-text">
+                                <span class="text-sm text-ascend-text/60">Share:</span>
+                                <!-- Facebook Share -->
+                                <a href="https://www.facebook.com/sharer/sharer.php?u=https://ascend-future.org/maya" target="_blank" aria-label="Share on Facebook">
+                                    <i data-lucide="facebook" class="w-5 h-5 text-ascend-secondary hover:text-ascend-primary cursor-pointer"></i>
+                                </a>
+                                <!-- Twitter/X Share -->
+                                <a href="https://twitter.com/intent/tweet?url=https://ascend-future.org/maya&text=Read%20Maya's%20inspirational%20story%20on%20@AscendOrg" target="_blank" aria-label="Share on X (Twitter)">
+                                    <i data-lucide="twitter" class="w-5 h-5 text-ascend-secondary hover:text-ascend-primary cursor-pointer"></i>
+                                </a>
+                                <!-- LinkedIn Share -->
+                                <a href="https://www.linkedin.com/sharing/share-offsite/?url=https://ascend-future.org/maya" target="_blank" aria-label="Share on LinkedIn">
+                                    <i data-lucide="linkedin" class="w-5 h-5 text-ascend-secondary hover:text-ascend-primary cursor-pointer"></i>
+                                </a>
+                            </div>
+                        </div>
+                    </article>
+
+                    <!-- Story 2: Chloe's Advocacy for Mental Well-being -->
+                    <article class="grid md:grid-cols-2 gap-8 items-center bg-ascend-bg/90 p-6 sm:p-10 rounded-3xl card-shadow border border-ascend-primary/20">
+                        <div class="md:order-1">
+                            <!-- TO ADD YOUR OWN IMAGE (Story 2): Replace the 'src' URL below with your actual image link. -->
+                            <img src="https://i.ibb.co/1Y5mpch1/dolores.png"  class="rounded-xl shadow-lg w-full h-auto object-cover">
+                        </div>
+                        <div class="md:order-2">
+                            <h3 class="text-3xl font-sans font-bold text-ascend-primary mb-4">Dolores Huerta: Labor Leader and Activist</h3>
+                            <p class="text-lg text-ascend-text/90 mb-6">
+                               Known as one of the most influential labor activists of the 20th century and a leader of the Chicano civil rights movement, Dolores Huerta’s activism was inspired by her mother’s compassion for workers and her own experiences with discrimination.
+
+Born in 1930 in Dawson, New Mexico, Huerta became a schoolteacher after earning an associate teaching degree from the University of the Pacific’s Delta College. However, after spending a brief time teaching, Huerta was troubled by the number of hungry farm children in her classroom, and this inspired her to take action, sparking her lifelong commitment to activism.
+                            </p>
+                            <p class="text-sm italic text-ascend-secondary mb-6">
+                                "My voice is now my most powerful tool to create spaces of understanding and hope for others. Healing can lead to profound purpose."
+                            </p>
+                            <!-- UPDATED: Added target="_blank" and a placeholder external link -->
+                            <a href="https://www.womenshistory.org/education-resources/biographies/dolores-huerta" target="_blank" class="text-ascend-secondary font-semibold hover:underline flex items-center">
+                                Read Dolores Full Story <i data-lucide="chevron-right" class="w-4 h-4 ml-1"></i>
+                            </a>
+                            <!-- Social Share Links for Story 2 -->
+                            <div class="mt-4 flex space-x-3 text-ascend-text">
+                                <span class="text-sm text-ascend-text/60">Share:</span>
+                                <!-- Facebook Share -->
+                                <a href="https://www.facebook.com/sharer/sharer.php?u=https://ascend-future.org/chloe" target="_blank" aria-label="Share on Facebook">
+                                    <i data-lucide="facebook" class="w-5 h-5 text-ascend-secondary hover:text-ascend-primary cursor-pointer"></i>
+                                </a>
+                                <!-- Twitter/X Share -->
+                                <a href="https://twitter.com/intent/tweet?url=https://ascend-future.org/chloe&text=Read%20Chloe's%20powerful%20advocacy%20story%20on%20@AscendOrg" target="_blank" aria-label="Share on X (Twitter)">
+                                    <i data-lucide="twitter" class="w-5 h-5 text-ascend-secondary hover:text-ascend-primary cursor-pointer"></i>
+                                </a>
+                                <!-- LinkedIn Share -->
+                                <a href="https://www.linkedin.com/sharing/share-offsite/?url=https://ascend-future.org/chloe" target="_blank" aria-label="Share on LinkedIn">
+                                    <i data-lucide="linkedin" class="w-5 h-5 text-ascend-secondary hover:text-ascend-primary cursor-pointer"></i>
+                                </a>
+                            </div>
+                        </div>
+                    </article>
+                </div>
+            </div>
+        </section>
+
+        <!-- Community Comment Section (NEW) -->
+        <section id="comments" class="py-20 sm:py-32 bg-ascend-bg fade-in-section">
+            <div class="container mx-auto px-6 max-w-4xl">
+                <h2 class="text-center text-4xl font-sans font-bold text-ascend-primary mb-6">Join the Conversation</h2>
+                <p class="text-center text-lg text-ascend-text/70 mb-8 max-w-3xl mx-auto">
+                    Share your thoughts, encouragement, or connect with other readers below.
+                </p>        <div class="center-container">
+ <div class="button-container">
+    <a href="https://gianfarnazo56-ui.github.io/Ascended-Community-Board/" target="_blank" class="button">
+                Share your Thoughts💭
+
+    </a>
+</div>
+
+
+
+                <p id="comments-status" class="text-center text-ascend-secondary mb-4">Initializing connection...</p>
+                <p id="user-info" class="text-center text-xs text-ascend-text/50 mb-4"></p>
+
+                <!-- Comment Submission Form -->
+                <form id="comment-form" class="hidden bg-[#1A1A1A] p-6 rounded-xl shadow-lg border border-ascend-secondary/30 mb-10" onsubmit="submitComment(event)">
+                    <textarea id="comment-input" placeholder="What are your thoughts on these stories? Share your perspective here..." rows="4" class="w-full p-3 mb-4 rounded-lg text-sm bg-ascend-bg border border-ascend-primary/50 focus:outline-none focus:ring-1 focus:ring-ascend-primary placeholder:text-ascend-text/70 text-ascend-text" required></textarea>
+                    <button type="submit" id="submit-comment-btn" class="w-full py-3 bg-ascend-primary font-semibold rounded-lg text-black hover:bg-ascend-secondary transition duration-300 transform hover:scale-[1.01] card-shadow font-sans">
+                        Post Comment
+                    </button>
+                </form>
+
+                <!-- Comments Display Area -->
+                <div id="comments-list" class="space-y-4">
+                    <!-- Comments will be injected here by the real-time listener -->
+                </div>
+            </div>
+        </section>
+       <button id="status-trigger">Progress & Priority </button>
+
+<div id="status-panel">
+    <button id="close-panel">x</button>
+    <h3>Progress & Priority </h3>
+    
+    <div class="issue-item">
+        <strong>Time & Balance: Rise Up, Get Time </strong>
+        <p>We focus on giving women back the time they lose to home and family duties. Our action is to push for things like affordable childcare and shared parental leave. This frees up their time and energy to pursue their careers and interests, allowing them to become who they want to be without being held back.
+
+
+    </div>
+
+    <div class="issue-item resolved">
+        <strong>Visibility & Voice: Rise Up, Get Seen</strong>
+        <p>We focus on making sure women and girls are seen as leaders and experts everywhere. Our action is to challenge biased media and train women to speak publicly. This makes their voices heard and ensures girls see role models, empowering them to become confident and influential.</p>
+
+
+    </div>
+
+    <div class="issue-item">
+        <strong>Control & Health: Rise Up, Be Free</strong>
+        <p>We focus on protecting the right of every woman to make choices about her own body and future. Our action is to ensure all women have access to health care and reliable information. This secures their right to plan their lives, allowing them to become the ultimate architects of their own destinies.
+    </div>
+    
+</div>
+
+<script>
+    const trigger = document.getElementById('status-trigger');
+    const panel = document.getElementById('status-panel');
+    const closeBtn = document.getElementById('close-panel');
+
+    // Function to toggle the 'open' class
+    function togglePanel() {
+        panel.classList.toggle('open');
+    }
+
+    // Attach event listeners to the buttons
+    trigger.addEventListener('click', togglePanel);
+    closeBtn.addEventListener('click', togglePanel);
+</script>
+
+        <!-- Articles & Blog Posts Section -->
+        <section id="articles" class="py-20 sm:py-32 bg-[#1A1A1A] fade-in-section">
+            <div class="container mx-auto px-6 max-w-6xl">
+                <h2 class="text-center text-4xl font-sans font-bold text-ascend-text mb-12">Grow Your Knowledge: Insights for Every Step</h2>
+                
+                <div class="grid sm:grid-cols-2 lg:grid-cols-4 gap-8">
+                    <!-- Article Card 1 -->
+                    <div class="bg-ascend-bg/90 rounded-xl shadow-md overflow-hidden card-shadow border border-ascend-primary/20">
+                        <!-- TO ADD YOUR OWN IMAGE: Replace the 'src' URL below with your actual image link. -->
+                        <img src="https://i.ibb.co/Dg4VK48m/Gemini-Generated-Image-wtvqmowtvqmowtvq.png" alt="Career advice" class="w-full h-32 object-cover">
+                        <div class="p-4">
+                            <h4 class="font-sans font-semibold text-ascend-text mb-2 text-lg">5 Strategies for Confident Public Speaking</h4>
+                            <p class="text-sm text-ascend-text/70 mb-3">Mastering your voice in the boardroom and beyond.</p>
+                            
+                        </div>
+                    </div>
+                    <!-- Article Card 2 -->
+                    <div class="bg-ascend-bg/90 rounded-xl shadow-md overflow-hidden card-shadow border border-ascend-primary/20">
+                        <!-- TO ADD YOUR OWN IMAGE: Replace the 'src' URL below with your actual image link. -->
+                        <img src="https://i.ibb.co/0RsfL5TL/Gemini-Generated-Image-glqnnsglqnnsglqn.png" alt="Wellbeing advice" class="w-full h-32 object-cover">
+                        <div class="p-4">
+                            <h4 class="font-sans font-semibold text-ascend-text mb-2 text-lg">Building Your Inner Resilience: A Guide</h4>
+                            <p class="text-sm text-ascend-text/70 mb-3">Simple practices for mental well-being and bouncing back.</p>
+                          
+                        </div>
+                    </div>
+                    <!-- Article Card 3 -->
+                    <div class="bg-ascend-bg/90 rounded-xl shadow-md overflow-hidden card-shadow border border-ascend-primary/20">
+                        <!-- TO ADD YOUR OWN IMAGE: Replace the 'src' URL below with your actual image link. -->
+                        <img src="https://i.ibb.co/LDkK0zzp/Gemini-Generated-Image-kkgs2skkgs2skkgs.png" alt="Finance tips" class="w-full h-32 object-cover">
+                        <div class="p-4">
+                            <h4 class="font-sans font-semibold text-ascend-text mb-2 text-lg">Negotiating Your Worth: Salary & Beyond</h4>
+                            <p class="text-sm text-ascend-text/70 mb-3">Practical tips for achieving financial independence.</p>
+                           
+                        </div>
+                    </div>
+                    <!-- Article Card 4 -->
+                    <div class="bg-ascend-bg/90 rounded-xl shadow-md overflow-hidden card-shadow border border-ascend-primary/20">
+                        <!-- TO ADD YOUR OWN IMAGE: Replace the 'src' URL below with your actual image link. -->
+                        <img src="https://i.ibb.co/gMKzKJXd/Gemini-Generated-Image-vcg216vcg216vcg2.png" alt="Personal Development" class="w-full h-32 object-cover">
+                        <div class="p-4">
+                            <h4 class="font-sans font-semibold text-ascend-text mb-2 text-lg">The Power of Mentorship: Finding Your Guide</h4>
+                            <p class="text-sm text-ascend-text/70 mb-3">How to seek, establish, and maintain valuable mentor relationships.</p>
+                            
+                        </div>
+                    </div>
+                </div>
+                <div class="text-center mt-12">
+                    <a href="https://www.ncda.org/aws/NCDA/pt/sd/news_article/118635/_PARENT/CC_layout_details/false" target="_blank" class="inline-flex items-center justify-center px-8 py-3 border border-ascend-primary text-md font-semibold rounded-full text-ascend-primary hover:bg-ascend-primary hover:text-black transition duration-300 font-sans">
+                        Browse All Articles
+                    </a>
+                </div>
+            </div>
+        </section>
+
+        <!-- Resources Section - SIMPLIFIED -->
+        <section id="resources" class="py-20 sm:py-32 bg-ascend-bg fade-in-section">
+            <div class="container mx-auto px-6 max-w-6xl">
+                <h2 class="text-center text-4xl font-sans font-bold text-ascend-secondary mb-12 flex items-center justify-center">
+                    <i data-lucide="book-open" class="w-8 h-8 mr-3"></i> Your Empowerment Toolkit
+                </h2>
+                <div class="max-w-4xl mx-auto grid md:grid-cols-3 gap-6">
+                    <!-- Resource 1: Recommended Reading -->
+                    <div class="p-6 bg-[#1A1A1A] rounded-xl shadow-md hover:shadow-xl transition duration-200 border-t-4 border-ascend-primary">
+                        <h3 class="text-xl font-sans font-semibold text-ascend-text mb-2">Recommended Reading</h3>
+                        <p class="text-sm text-ascend-text/70 mb-3">A curated list of transformative books and literature to broaden your perspective.</p>
+                        <a href="https://www.ihrim.org/2021/03/the-growth-experience-by-bruno-querenet/" target="_blank" class="text-ascend-primary font-semibold text-sm hover:underline">Explore Growth Resources &rarr;</a>
+                    </div>
+                    <!-- Resource 2 -->
+                    <div class="p-6 bg-[#1A1A1A] rounded-xl shadow-md hover:shadow-xl transition duration-200 border-t-4 border-ascend-primary">
+                        <h3 class="text-xl font-sans font-semibold text-ascend-text mb-2">Downloadable Guides</h3>
+                        <p class="text-sm text-ascend-text/70 mb-3">Free PDFs like our Goal Setting Workbook and Daily Affirmations for empowerment.</p>
+                        <a href="https://www.scribd.com/document/803788172/SBA-Worksheet-by-Iman-Gadzhi" target="_blank" class="text-ascend-primary font-semibold text-sm hover:underline">Download Now &rarr;</a>
+                    </div>
+                    <!-- Resource 3 -->
+                    <div class="p-6 bg-[#1A1A1A] rounded-xl shadow-md hover:shadow-xl transition duration-200 border-t-4 border-ascend-primary">
+                        <h3 class="text-xl font-sans font-semibold text-ascend-text mb-2">Online Courses</h3>
+                        <p class="text-sm text-ascend-text/70 mb-3">Vetted platforms and resources for skills training and career development.</p>
+                        <a href="https://www.techtitute.com/ph/information-technology/postgraduate-diploma/postgraduate-diploma-integration-user-experience?utm_source=google&utm_medium=cpc&utm_campaign=20987816639&utm_adgroup=166957767588&utm_ad=689575820154&utm_loc_interest_ms=&utm_loc_physical_ms=1011175&utm_targetid=kwd-403334070164&utm_device=c&utm_adposition=&gad_source=1&gad_campaignid=20987816639&gbraid=0AAAAACm0ywN8HftkQW815LdA24IqLpldc&gclid=Cj0KCQjw3OjGBhDYARIsADd-uX6msq_7UI_0w9RCQUd24T4-estDQwQ2vrUKvqP0TeGv_4CslKwRbKMaAjp4EALw_wcB" target="_blank" class="text-ascend-primary font-semibold text-sm hover:underline">Explore Courses &rarr;</a>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Footer & Contact Section -->
+    <footer id="contact" class="bg-[#0A0A0A] text-ascend-text py-16 rounded-t-3xl border-t border-ascend-primary/50 fade-in-section">
+        <div class="container mx-auto px-6 max-w-6xl">
+            <div class="grid md:grid-cols-4 gap-12">
+                <!-- Mission Summary -->
+                <div>
+                    <h4 class="text-2xl font-sans font-bold mb-4">Ascend.</h4>
+                    <p class="text-sm opacity-90 text-ascend-text/80">
+                        Cultivating the power and potential of every young woman to build a future defined by her own choices.
+                    </p>
+                    <!-- Social Icons (UPDATED) -->
+                    <div class="flex space-x-4 mt-6 text-ascend-primary">
+                        <!-- Instagram Link -->
+                        <a href="https://www.instagram.com/ascend_future/" target="_blank" aria-label="Instagram">
+                            <i data-lucide="instagram" class="w-6 h-6 hover:text-ascend-secondary transition duration-200"></i>
+                        </a>
+                        <!-- Facebook Link -->
+                        <a href="https://www.facebook.com/AscendFutureOrg/" target="_blank" aria-label="Facebook">
+                            <i data-lucide="facebook" class="w-6 h-6 hover:text-ascend-secondary transition duration-200"></i>
+                        </a>
+                        <!-- LinkedIn Link -->
+                        <a href="https://www.linkedin.com/company/ascend-future-org/" target="_blank" aria-label="LinkedIn">
+                            <i data-lucide="linkedin" class="w-6 h-6 hover:text-ascend-secondary transition duration-200"></i>
+                        </a>
+                        <!-- Pinterest Link -->
+                        <a href="https://www.pinterest.com/ascend_empowerment/" target="_blank" aria-label="Pinterest">
+                            <i data-lucide="pinterest" class="w-6 h-6 hover:text-ascend-secondary transition duration-200"></i>
+                        </a>
+                    </div>
+                </div>
+
+                <!-- Quick Links -->
+                <div>
+                    <h4 class="text-lg font-sans font-semibold mb-4 text-ascend-primary">Quick Links</h4>
+                    <ul class="space-y-2 text-sm text-ascend-text/80">
+                        <li><a href="#mission" class="hover:underline hover:text-ascend-primary">Our Mission</a></li>
+                        <li><a href="#team" class="hover:underline hover:text-ascend-primary">Meet the Team</a></li>
+                        <li><a href="#stories" class="hover:underline hover:text-ascend-primary">Inspiring Stories</a></li>
+                        <li><a href="#resources" class="hover:underline hover:text-ascend-primary">Resources Toolkit</a></li>
+                    </ul>
+                </div>
+
+                <!-- Contact Info -->
+                <div>
+                    <h4 class="text-lg font-sans font-semibold mb-4 text-ascend-primary">Connect</h4>
+                    <ul class="space-y-2 text-sm text-ascend-text/80">
+                        <li class="flex items-center"><i data-lucide="mail" class="w-4 h-4 mr-2"></i> info@ascend-future.org</li>
+                        <li class="pt-2 italic">Building the next generation of women leaders.</li>
+                    </ul>
+                </div>
+
+                <!-- Contact Form (Simple Version) -->
+                <div>
+                    <h4 class="text-lg font-sans font-semibold mb-4 text-ascend-primary">Get in Touch</h4>
+                    <form>
+                        <input type="text" placeholder="Name" class="w-full p-2 mb-3 rounded-lg text-sm bg-ascend-bg/90 border border-ascend-primary/50 focus:outline-none focus:ring-1 focus:ring-ascend-primary placeholder:text-ascend-text/70 text-ascend-text" required>
+                        <input type="email" placeholder="Email" class="w-full p-2 mb-3 rounded-lg text-sm bg-ascend-bg/90 border border-ascend-primary/50 focus:outline-none focus:ring-1 focus:ring-ascend-primary placeholder:text-ascend-text/70 text-ascend-text" required>
+                        <textarea placeholder="Your Message" rows="3" class="w-full p-2 mb-3 rounded-lg text-sm bg-ascend-bg/90 border border-ascend-primary/50 focus:outline-none focus:ring-1 focus:ring-ascend-primary placeholder:text-ascend-text/70 text-ascend-text"></textarea>
+                        <button type="submit" class="w-full py-2 bg-ascend-secondary font-semibold rounded-lg hover:bg-ascend-primary hover:text-black transition duration-300">
+                            Send Message
+                        </button>
+                    </form>
+                </div>
+            </div>
+            
+            <div class="text-center pt-10 mt-10 border-t border-ascend-primary/20 text-sm text-ascend-text/50">
+                &copy; 2024 Ascend. All Rights Reserved.
+            </div>
+        </div>
+    </footer>
+    
+    <!-- Team Member Modal Structure -->
+    <div id="team-modal" class="fixed inset-0 z-[100] hidden items-center justify-center modal-backdrop transition-opacity duration-300" onclick="closeModal(event)">
+        <div class="bg-[#1A1A1A] rounded-xl p-8 max-w-lg w-11/12 shadow-2xl transform transition-all duration-300 border border-ascend-primary/50" onclick="event.stopPropagation()">
+            <div class="flex justify-end">
+                <button onclick="closeModal()" class="text-ascend-text hover:text-ascend-primary transition">
+                    <i data-lucide="x" class="w-6 h-6"></i>
+                </button>
+            </div>
+            <div class="text-center">
+                <img id="modal-image" src="" alt="Team Member" class="w-32 h-32 rounded-full mx-auto mb-4 object-cover border-4 border-ascend-primary">
+                <h3 id="modal-name" class="text-3xl font-sans font-bold text-ascend-primary mb-1"></h3>
+                <p id="modal-role" class="text-lg font-sans font-semibold text-ascend-secondary mb-4"></p>
+                <p id="modal-bio" class="text-ascend-text/90 text-base leading-relaxed"></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript for Firebase, Team Data, Modal, and Scroll Animation Functionality -->
+    <script>
+        // NOTE: Global Firebase variables (db, auth, userId, appId) are now set directly on the 'window' 
+        // object by the module script above, ensuring they are correctly accessed in the functions below.
+        
+        // --- FIREBASE COMMENT LOGIC ---
+
+        // Function to set up real-time listener for comments
+        window.setupRealtimeCommentsListener = function() {
+            // Check if Firebase services are available (Accessing via window)
+            if (!window.db || !window.appId || !window.firebase) {
+                console.error("Firebase services not fully initialized. Check Auth State.");
+                return;
+            }
+
+            // FIX: Ensure the listener is only set up once to prevent duplicate data streams and memory leaks
+            if (window.isListenerSetup) {
+                console.log("Realtime listener already active. Skipping setup.");
+                return;
+            }
+            
+            const { collection, query, onSnapshot, orderBy, limit } = window.firebase;
+            
+            const commentsContainer = document.getElementById('comments-list');
+            commentsContainer.innerHTML = '<p class="text-ascend-secondary italic text-center mt-4">Loading comments...</p>';
+            
+            // Public collection path: /artifacts/{appId}/public/data/story_comments
+            // Accessing via window
+            const commentsRef = collection(window.db, `artifacts/${window.appId}/public/data/story_comments`);
+            
+            // Query to order by timestamp (descending) and limit to 50 recent comments
+            const q = query(commentsRef, orderBy("timestamp", "desc"), limit(50)); 
+
+            onSnapshot(q, (snapshot) => {
+                commentsContainer.innerHTML = ''; // Clear existing comments
+                if (snapshot.empty) {
+                    commentsContainer.innerHTML = '<p class="text-ascend-text/70 mt-4 text-center">Be the first to leave a comment!</p>';
+                    return;
+                }
+
+                snapshot.forEach(doc => {
+                    const commentData = doc.data();
+                    const commentElement = document.createElement('div');
+                    commentElement.className = 'p-4 bg-[#1A1A1A] rounded-xl border border-ascend-secondary/30 mb-3 hover:shadow-lg transition duration-200';
+                    
+                    // Format timestamp
+                    const timestamp = commentData.timestamp?.toDate ? commentData.timestamp.toDate().toLocaleString() : 'Just now';
+                    // Display truncated User ID for privacy/anonymity
+                    const commenterId = commentData.userId ? commentData.userId.substring(0, 8) + '...' : 'Anonymous';
+
+                    commentElement.innerHTML = `
+                        <div class="flex justify-between items-start mb-1">
+                            <span class="font-sans font-bold text-ascend-primary text-sm">${commenterId}</span>
+                            <span class="text-xs text-ascend-text/50">${timestamp}</span>
+                        </div>
+                        <p class="text-ascend-text text-base mt-1 break-words">${commentData.commentText}</p>
+                    `;
+                    commentsContainer.appendChild(commentElement);
+                });
+            }, (error) => {
+                console.error("Error setting up real-time listener:", error);
+                commentsContainer.innerHTML = `<p class="text-red-500 mt-4 text-center">Error loading comments: ${error.message}</p>`;
+            });
+
+            // Set the flag after successfully setting up the listener
+            window.isListenerSetup = true;
+        }
+
+        // Function to handle comment submission
+        window.submitComment = async function(event) {
+            event.preventDefault();
+            
+            // Accessing via window
+            if (!window.db || !window.userId || !window.firebase) {
+                document.getElementById('comments-status').textContent = 'Error: Authentication not ready. Please wait a moment.';
+                return;
+            }
+
+            const { collection, addDoc, serverTimestamp } = window.firebase;
+            
+            const commentInput = document.getElementById('comment-input');
+            const commentText = commentInput.value.trim();
+            
+            if (commentText.length === 0) {
+                document.getElementById('comments-status').textContent = 'Please write a comment before submitting.';
+                return;
+            }
+            
+            const submitButton = document.getElementById('submit-comment-btn');
+            submitButton.disabled = true;
+            submitButton.textContent = 'Posting...';
+            document.getElementById('comments-status').textContent = 'Posting comment...';
+
+            // Public collection path (Accessing via window)
+            const commentsRef = collection(window.db, `artifacts/${window.appId}/public/data/story_comments`);
+
+            try {
+                // Exponential backoff retry logic (basic implementation)
+                for (let i = 0; i < 3; i++) {
+                    try {
+                        await addDoc(commentsRef, {
+                            userId: window.userId, // Accessing via window
+                            commentText: commentText,
+                            timestamp: serverTimestamp()
+                        });
+                        
+                        commentInput.value = ''; // Clear input on success
+                        document.getElementById('comments-status').textContent = 'Comment Posted! Thank you.';
+                        break; // Exit loop on success
+                    } catch (retryError) {
+                        if (i === 2) throw retryError; // Throw if last attempt failed
+                        const delay = Math.pow(2, i) * 1000;
+                        console.warn(`Attempt ${i + 1} failed. Retrying in ${delay / 1000}s...`, retryError);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    }
+                }
+            } catch (error) {
+                console.error("Error submitting comment:", error);
+                document.getElementById('comments-status').textContent = `Failed to post comment. Error: ${error.message}`;
+            } finally {
+                // Keep the success/error message for a short time, then clear.
+                setTimeout(() => {
+                    submitButton.textContent = 'Post Comment';
+                    submitButton.disabled = false;
+                    document.getElementById('comments-status').textContent = '';
+                }, 3000);
+            }
+        }
+
+
+        // --- TEAM & UI LOGIC (Existing) ---
+        
+        // --- CUSTOMIZATION POINT: UPDATED TEAM MEMBERS ---
+        // Names provided by the user have been added below with placeholder roles and bios.
+        // You can update the roles, bios, and image URLs to match your team.
+        const teamMembers = [
+            { id: 1, name: "Gian Michael F. Atillo", role: "Chief Strategy Officer", bio: "Gian Michael leads strategic planning and long-term organizational development.", image: "https://i.ibb.co/ZzK9c17m/gian.jpg" },
+            { id: 2, name: "Clent Laurence Atillo", role: "Head of Operations", bio: "Clent manages all daily operational workflows and project execution.", image: "https://i.ibb.co/C3C3YcRC/553616810-789838120300206-635676990875041218-n.jpg" },
+            { id: 3, name: "Ladislao Lepasana", role: "Financial Director", bio: "Ladislao oversees all financial governance and budget allocation.", image: "https://i.ibb.co/YBsPw69q/ladislao.jpg" },
+            { id: 4, name: "Nino Enriquez", role: "Marketing & Outreach Lead", bio: "Nino directs digital marketing campaigns and community outreach initiatives.", image: "https://i.ibb.co/MxTMLxGq/029e018a-b9a8-4806-b37b-2cedcb1d1345.jpg" },
+            { id: 5, name: "Andrey Negro", role: "Technology Architect", bio: "Andrey is responsible for maintaining and innovating the platform's technological infrastructure.", image: "https://i.ibb.co/Fkz7SN96/538633831-745852508221699-2426536742849600048-n.jpg" },
+            { id: 6, name: "Juphet Espinosa", role: "Content & Editorial Manager", bio: "Juphet curates and manages all published articles and educational resources.", image: "https://i.ibb.co/JjSBZ52g/553240594-2174750126355960-7791019062209759602-n.jpg" },
+            { id: 7, name: "Mark Sevilleno", role: "Partnerships & Alliances", bio: "Mark builds relationships with external organizations and strategic partners.", image: "https://i.ibb.co/ZRFNGZzq/mark.jpg" },
+            { id: 8, name: "Kent Harold Javier", role: "Community Engagement Specialist", bio: "Kent focuses on driving interaction and support within the Ascend community.", image: "https://i.ibb.co/xKBXK47W/kent.jpg" },
+            { id: 9, name: "Neilbert", role: "Junior Analyst & Support", bio: "Neilbert assists in data analysis and provides crucial support to all departments.", image: "https://i.ibb.co/wFY8FYw1/neil.jpg" },
+        ];
+        // --- END CUSTOMIZATION POINT ---
+
+        const teamGrid = document.getElementById('team-grid');
+        const modal = document.getElementById('team-modal');
+        
+        function renderTeam() {
+            teamMembers.forEach(member => {
+                const card = document.createElement('div');
+                card.className = 'flex flex-col items-center text-center p-4 rounded-2xl bg-[#1A1A1A] hover:bg-[#222222] transition duration-300 transform hover:scale-[1.03] cursor-pointer group border border-ascend-primary/20';
+                card.setAttribute('data-member-id', member.id);
+                card.onclick = () => openModal(member);
+
+                const img = document.createElement('img');
+                img.src = member.image;
+                img.alt = member.name;
+                img.className = 'team-image w-20 h-20 rounded-full mb-3 object-cover transition-all duration-300 group-hover:shadow-[0_0_15px_rgba(255,139,207,0.8)] border-2 border-ascend-secondary/50 group-hover:border-ascend-primary';
+
+                const name = document.createElement('h4');
+                name.className = 'font-sans font-extrabold text-ascend-text text-sm leading-tight transition duration-300 group-hover:text-ascend-primary';
+                name.textContent = member.name;
+
+                const role = document.createElement('p');
+                role.className = 'text-xs text-ascend-secondary mt-1';
+                role.textContent = member.role;
+
+                card.appendChild(img);
+                card.appendChild(name);
+                card.appendChild(role);
+                teamGrid.appendChild(card);
+            });
+        }
+
+        function openModal(member) {
+            document.getElementById('modal-image').src = member.image;
+            document.getElementById('modal-name').textContent = member.name;
+            document.getElementById('modal-role').textContent = member.role;
+            document.getElementById('modal-bio').textContent = member.bio;
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            document.body.style.overflow = 'hidden';
+            lucide.createIcons(); // Re-create icons in modal if needed
+        }
+
+        function closeModal(event) {
+            if (!event || event.target === modal || event.target.closest('button')) {
+                modal.classList.remove('flex');
+                modal.classList.add('hidden');
+                document.body.style.overflow = '';
+            }
+        }
+
+        // --- SCROLL ANIMATION LOGIC ---
+        function setupScrollTransitions() {
+            const observerOptions = {
+                root: null,
+                rootMargin: '0px',
+                threshold: 0.1 
+            };
+
+            const observer = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        entry.target.classList.add('is-visible');
+                    } else {
+                        entry.target.classList.remove('is-visible');
+                    }
+                });
+            }, observerOptions);
+
+            document.querySelectorAll('.fade-in-section').forEach(section => {
+                observer.observe(section);
+            });
+        }
+        // --- END SCROLL ANIMATION LOGIC ---
+
+        // Initialize on load
+        window.onload = function() {
+            if (window.initializeFirebaseAndAuth) {
+                window.initializeFirebaseAndAuth(); // Start Firebase initialization and auth
+            } else {
+                // Fallback message if module loading failed
+                document.getElementById('comments-status').textContent = "Error: Firebase Module failed to load.";
+            }
+
+            lucide.createIcons();
+            renderTeam();
+            setupScrollTransitions(); 
+        };
+    </script>
+</body>
+</html>
